@@ -12,7 +12,8 @@
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
     "test": "node --test test/*.test.js",
-    "admin": "node scripts/make-admin.js"
+    "admin": "node scripts/make-admin.js",
+    "build:demo": "node scripts/build-demo.js"
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",

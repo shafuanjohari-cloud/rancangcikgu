@@ -42,6 +42,13 @@ Jadikan akaun anda admin (daftar dulu melalui laman web):
 npm run admin -- emel@anda.com
 ```
 
+## Versi demo (tanpa server)
+
+`npm run build:demo` menghasilkan folder `dist-demo/`: salinan statik aplikasi yang
+menggunakan API tiruan dalam pelayar (`demo/mock-api.js`). Data disimpan dalam
+localStorage pelayar sahaja, dan bayaran dimatikan. Sesuai untuk tunjuk kepada bakal
+pelanggan; boleh dihoskan di mana-mana hos statik.
+
 ## Persediaan bayaran BCL.my
 
 BCL.my ialah produk Bayarcash Sdn. Bhd. Wang diterima ke akaun Bayarcash anda.

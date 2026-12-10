@@ -232,3 +232,12 @@ input:disabled { background: var(--c-bg); color: var(--c-muted); }
 .legal .fill { background: #fff2b3; padding: 0 0.2rem; border-radius: 3px; }
 .sidebar .badge { color: var(--c-text); }
 .sidebar .badge-pro { color: #1d1500; }
+
+/* Elak halaman melebar melebihi skrin (grid 1fr mengembang ikut kandungan terpanjang). */
+.shell > *, .page-head > div, .card { min-width: 0; }
+h1 { overflow-wrap: anywhere; }
+.page-head .actions select { max-width: 100%; }
+@media (max-width: 600px) {
+  .page-head .actions { width: 100%; }
+  .page-head .actions select { flex: 1 1 100%; }
+}

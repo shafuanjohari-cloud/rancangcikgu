@@ -5,3 +5,4 @@ data/
 *.db-*
 *.log
 contoh-*.pdf
+dist-demo/
