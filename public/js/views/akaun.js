@@ -6,7 +6,7 @@ export async function langgananView({ params }) {
   const status = params.get('status');
   if (status === 'paid') toast('Bayaran berjaya. Terima kasih! Pelan Pro kini aktif.');
   else if (status === 'failed') toast('Bayaran tidak berjaya.', 'err');
-  else if (status === 'pending') toast('Bayaran sedang disahkan. Muat semula halaman ini sebentar lagi.', 'warn');
+  else if (status === 'pending') toast('Bayaran belum disahkan. Tekan "Semak status bayaran" sebentar lagi.', 'warn');
   await refreshMe();
   const b = await api.get('/api/billing');
 
@@ -26,26 +26,47 @@ export async function langgananView({ params }) {
 
   const pkgCard = (pkg, note) => {
     const p = b.prices[pkg];
-    return el('div', { class: `price-card ${pkg === 'yearly' ? 'featured' : ''}` }, el('h3', {}, p.label), el('p', { class: 'price' }, rm(p.cents)), el('p', { class: 'muted small' }, `${p.days} hari akses${note ? ' · ' + note : ''}`), el('button', { class: 'btn btn-primary', disabled: !b.enabled, onclick: (e) => pay(pkg, e.currentTarget) }, 'Bayar dengan FPX'));
+    return el('div', { class: `price-card ${pkg === 'yearly' ? 'featured' : ''}` }, el('h3', {}, p.label), el('p', { class: 'price' }, rm(p.cents)), el('p', { class: 'muted small' }, `${p.days} hari akses${note ? ' · ' + note : ''}`), el('button', { class: 'btn btn-primary', disabled: !b.enabled, onclick: (e) => pay(pkg, e.currentTarget) }, 'Bayar sekarang'));
   };
 
   const saving = Math.round(100 - (b.prices.yearly.cents / (b.prices.monthly.cents * 12)) * 100);
+  const hasPending = b.history.some((h) => h.status === 'pending');
+
+  const refresh = (btn) =>
+    busy(btn, async () => {
+      const r = await api.post('/api/billing/refresh');
+      if (r.paid) go(`#/langganan?status=paid&t=${Date.now()}`);
+      else toast('Belum ada bayaran baharu yang disahkan. Jika anda baru bayar, cuba lagi sebentar.', 'warn');
+    });
+
+  const STATUS = { paid: 'Berjaya', pending: 'Belum selesai', failed: 'Gagal' };
+  const historyRow = (h) =>
+    el(
+      'tr',
+      {},
+      el('td', { class: 'mono' }, h.order_ref),
+      el('td', {}, b.prices[h.package]?.label || h.package),
+      el('td', {}, rm(h.amount_cents)),
+      el('td', {}, STATUS[h.status] || h.status, h.status === 'pending' && h.payment_url ? [' · ', el('a', { href: h.payment_url, rel: 'noopener' }, 'Teruskan bayar')] : null),
+      el('td', {}, fmtDate(h.paid_at || h.created_at))
+    );
 
   return el(
     'div',
     {},
-    pageHeader('Langganan', 'Bayaran sekali melalui FPX (ToyyibPay). Tiada pembaharuan automatik.'),
+    pageHeader('Langganan', 'Bayaran sekali melalui BCL.my (FPX, DuitNow, kad atau e-dompet). Tiada pembaharuan automatik.'),
     card('Pelan semasa', current),
     card(
       'Naik taraf ke Pro',
       b.enabled ? null : el('p', { class: 'warn' }, 'Pembayaran belum diaktifkan oleh admin.'),
-      field('No. telefon (untuk resit ToyyibPay)', phone),
+      field('No. telefon (untuk resit bayaran)', phone),
       el('div', { class: 'price-grid' }, pkgCard('monthly'), pkgCard('yearly', saving > 0 ? `jimat ${saving}%` : ''))
     ),
     b.history.length
       ? card(
           'Sejarah bayaran',
-          el('div', { class: 'table-wrap' }, el('table', { class: 'table' }, el('thead', {}, el('tr', {}, el('th', {}, 'Rujukan'), el('th', {}, 'Pakej'), el('th', {}, 'Jumlah'), el('th', {}, 'Status'), el('th', {}, 'Tarikh'))), el('tbody', {}, b.history.map((h) => el('tr', {}, el('td', { class: 'mono' }, h.order_ref), el('td', {}, b.prices[h.package]?.label || h.package), el('td', {}, rm(h.amount_cents)), el('td', {}, { paid: 'Berjaya', pending: 'Belum selesai', failed: 'Gagal' }[h.status] || h.status), el('td', {}, fmtDate(h.paid_at || h.created_at)))))))
+          hasPending && b.enabled ? el('p', { class: 'small' }, 'Sudah bayar tetapi pelan belum bertukar? ', el('button', { class: 'btn btn-ghost btn-sm', onclick: (e) => refresh(e.currentTarget) }, 'Semak status bayaran')) : null,
+          el('div', { class: 'table-wrap' }, el('table', { class: 'table' }, el('thead', {}, el('tr', {}, el('th', {}, 'Rujukan'), el('th', {}, 'Pakej'), el('th', {}, 'Jumlah'), el('th', {}, 'Status'), el('th', {}, 'Tarikh'))), el('tbody', {}, b.history.map(historyRow))))
         )
       : null
   );

@@ -14,7 +14,7 @@ Sistem perancangan PdP untuk guru Malaysia. Guru isi kurikulum, takwim dan jadua
 | **Jadual Waktu** | Kelas (satu kelas = satu subjek) + waktu mengajar. Waktu bertembung ditolak |
 | **RPT** | Jana automatik: SP diagih berwajaran bilangan waktu sebenar setiap minggu. Pindah mana-mana SP ke minggu lain. Cetak |
 | **RPH** | Draf setiap waktu daripada RPT (Tajuk, SK, SP, Objektif, Aktiviti, BBM, Pentaksiran, Refleksi). Sunting, simpan satu-satu atau sekali gus, cetak / PDF A4 |
-| **Langganan** | Pelan Percuma (had kelas) dan Pro (bulanan/tahunan) melalui ToyyibPay FPX, tanpa pembaharuan automatik |
+| **Langganan** | Pelan Percuma (had kelas) dan Pro (bulanan/tahunan) melalui **BCL.my** (FPX, DuitNow, kad, e-dompet), tanpa pembaharuan automatik |
 | **Admin** | Statistik, cari pengguna, tambah hari Pro secara manual, tamatkan Pro |
 
 ### Keselamatan yang sudah dibina
@@ -22,7 +22,7 @@ Sistem perancangan PdP untuk guru Malaysia. Guru isi kurikulum, takwim dan jadua
 - Perlindungan CSRF menggunakan header tersuai.
 - Had cubaan log masuk.
 - Setiap pertanyaan DB disemak pemilikannya, jadi guru tidak boleh melihat data guru lain (ada ujian automatik untuk ini).
-- Bayaran **disahkan semula dengan ToyyibPay** (`getBillTransactions`) sebelum Pro diaktifkan. Callback palsu tidak memberi Pro, dan callback berulang tidak menggandakan tempoh.
+- Bayaran **disahkan semula dengan API BCL** (`GET /transaction/{order_number}`, status 3 = berjaya) sebelum Pro diaktifkan. BCL tidak menandatangani webhook, jadi webhook hanya mencetuskan semakan. Webhook palsu tidak memberi Pro, jumlah yang kurang daripada harga ditolak, dan webhook berulang tidak menggandakan tempoh.
 - Header keselamatan + Content-Security-Policy yang ketat. Semua teks dipaparkan sebagai teks, bukan HTML (tiada XSS).
 
 ## Jalankan di komputer sendiri
@@ -33,7 +33,7 @@ Perlu Node.js 20 atau lebih baharu.
 npm install
 cp .env.example .env
 npm start            # buka http://localhost:3000
-npm test             # 18 ujian automatik
+npm test             # 20 ujian automatik
 ```
 
 Jadikan akaun anda admin (daftar dulu melalui laman web):
@@ -42,22 +42,33 @@ Jadikan akaun anda admin (daftar dulu melalui laman web):
 npm run admin -- emel@anda.com
 ```
 
-## Persediaan ToyyibPay
+## Persediaan bayaran BCL.my
 
-1. Daftar akaun di https://dev.toyyibpay.com (sandbox) untuk menguji.
-2. Cipta **Category**, kemudian salin **Category Code**.
-3. Salin **User Secret Key** daripada profil akaun.
-4. Isi dalam `.env`:
+BCL.my ialah produk Bayarcash Sdn. Bhd. Wang diterima ke akaun Bayarcash anda.
+
+1. Daftar di https://bcl.my, kemudian sambungkan akaun Bayarcash anda (dalam BCL: *Connect your Bayarcash account*).
+2. **Token API:** dalam BCL, pergi ke **Platform Setup → Integrations → Developer → API tokens → Create new API token**. Tanda **API Read** dan **API Write**. Token bermula dengan `bcl_`.
+3. **Portal key:** salin dari https://console.bayar.cash/portals (32 aksara). Cadangan: cipta satu portal khas untuk langganan sistem ini supaya laporan mudah disemak.
+4. Jana token webhook rawak: `openssl rand -hex 24`.
+5. Isi dalam `.env`:
    ```
-   TOYYIBPAY_BASE_URL=https://dev.toyyibpay.com
-   TOYYIBPAY_SECRET_KEY=...
-   TOYYIBPAY_CATEGORY_CODE=...
    BASE_URL=https://domain-anda.my
+   BCL_API_TOKEN=bcl_...
+   BCL_PORTAL_KEY=...
+   BCL_WEBHOOK_SECRET=...
    ```
-   `BASE_URL` mesti URL awam sebenar supaya ToyyibPay boleh memanggil callback.
-5. Uji bayaran dalam sandbox. Bila berjaya, daftar akaun sebenar di https://toyyibpay.com (perlu SSM) dan tukar `TOYYIBPAY_BASE_URL` kepada `https://toyyibpay.com`.
+6. Dalam BCL, pergi ke **Platform Setup → Link Configuration** dan tetapkan dua perkara (tetapan ini terpakai untuk semua payment link):
+   - **Thank-you page / redirect:** `https://domain-anda.my/bayar/selesai`
+   - **Webhook:** `https://domain-anda.my/api/billing/bcl/webhook/<BCL_WEBHOOK_SECRET>`
+7. Uji dengan **Test Mode** BCL dahulu (bayaran ke sandbox Bayarcash), kemudian matikan Test Mode untuk bayaran sebenar.
 
-Harga ditetapkan dalam `.env` (`PRICE_MONTHLY_CENTS`, `PRICE_YEARLY_CENTS`, dalam sen). Caj FPX kini ditanggung pembayar (`billChargeToCustomer` dalam `src/payments/toyyibpay.js`). Tukar mengikut polisi anda.
+Cara pengesahan berfungsi:
+- Guru tekan "Bayar sekarang", dan sistem mencipta payment link BCL (`POST /payment-link`).
+- Selepas bayar, guru kembali ke `/bayar/selesai` dan sistem menyemak status dengan API BCL.
+- Webhook juga mencetuskan semakan yang sama, supaya Pro tetap aktif walaupun guru menutup tab sebelum kembali.
+- Butang **"Semak status bayaran"** di halaman Langganan menjadi sandaran jika kedua-duanya terlepas.
+
+Harga ditetapkan dalam `.env` (`PRICE_MONTHLY_CENTS`, `PRICE_YEARLY_CENTS`, dalam sen). Caj gateway ditetapkan dalam BCL (*Set your gateway fees*).
 
 ## Deploy (cadangan)
 
@@ -81,10 +92,10 @@ Sistem ini satu proses Node + satu fail SQLite. Ia mudah dan murah, dan cukup un
 
 ## Sebelum mula menjual: senarai semak
 
-- [ ] Daftar perniagaan dengan SSM (diperlukan untuk akaun ToyyibPay sebenar).
+- [ ] Daftar perniagaan dengan SSM dan lengkapkan pengesahan akaun Bayarcash/BCL.
 - [ ] Isi `public/legal/terma.html` dan `public/legal/privasi.html` (bahagian berlatar kuning) dan dapatkan semakan peguam. Termasuk polisi bayaran balik.
 - [ ] Domain + HTTPS + sandaran automatik.
-- [ ] Uji bayaran sandbox dari mula hingga akhir.
+- [ ] Uji bayaran dalam Test Mode BCL dari mula hingga akhir, termasuk webhook.
 - [ ] **Kandungan DSKP:** DSKP ialah hak cipta KPM. Pada masa ini setiap guru memasukkan SK/SP sendiri. Jika anda mahu menyediakan DSKP siap untuk semua guru, dapatkan nasihat tentang kebenaran penggunaan dahulu.
 - [ ] Fungsi "lupa kata laluan" (perlu servis e-mel, lihat pelan seterusnya). Buat masa ini admin boleh membantu secara manual.
 
@@ -109,7 +120,7 @@ src/
   lib/takwim.js        kira minggu persekolahan
   lib/planner.js       agihan RPT & draf RPH
   lib/curriculum.js    hurai SK/SP yang ditampal
-  payments/toyyibpay.js
+  payments/bcl.js       integrasi BCL.my (payment link + semakan status)
 public/                antara muka (JavaScript biasa, tanpa langkah build)
   js/views/            satu fail bagi setiap halaman
   legal/               templat Terma & Dasar Privasi

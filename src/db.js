@@ -104,8 +104,8 @@ CREATE TABLE IF NOT EXISTS rph (
 CREATE TABLE IF NOT EXISTS payments (
   id           INTEGER PRIMARY KEY,
   user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  order_ref    TEXT NOT NULL UNIQUE,
-  bill_code    TEXT,
+  order_ref    TEXT NOT NULL UNIQUE,     -- order_number yang dihantar ke BCL
+  payment_url  TEXT,
   package      TEXT NOT NULL,          -- monthly | yearly
   amount_cents INTEGER NOT NULL,
   status       TEXT NOT NULL DEFAULT 'pending',  -- pending | paid | failed

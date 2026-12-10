@@ -10,7 +10,7 @@ import { isIsoDate, DAY_NAMES } from './lib/dates.js';
 import { schoolWeeks, classOccurrences } from './lib/takwim.js';
 import { distributeRpt, splitAcrossOccurrences, draftRph } from './lib/planner.js';
 import { parseCurriculum, SAMPLE_CURRICULUM } from './lib/curriculum.js';
-import * as toyyib from './payments/toyyibpay.js';
+import * as bcl from './payments/bcl.js';
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const RPH_FIELDS = ['tajuk', 'sk', 'sp', 'objektif', 'aktiviti', 'bbm', 'pentaksiran', 'refleksi'];
@@ -44,7 +44,7 @@ function date(v, name) {
   return v;
 }
 
-export function createApp({ db, cfg, payments = toyyib }) {
+export function createApp({ db, cfg, payments = bcl }) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 'loopback');
@@ -61,18 +61,20 @@ export function createApp({ db, cfg, payments = toyyib }) {
     next();
   });
 
-  // Callback ToyyibPay dihantar sebagai borang (server ke server); semua API lain JSON.
-  app.post('/api/billing/toyyibpay/callback', express.urlencoded({ extended: false, limit: '20kb' }), async (req, res) => {
-    try {
-      const orderRef = String(req.body.order_id || '');
-      await settlePayment(orderRef);
-    } catch (e) {
-      console.error('Callback ToyyibPay:', e.message);
-    }
-    res.type('text').send('OK');
-  });
-
   app.use('/api', express.json({ limit: '1mb' }));
+
+  // Webhook BCL (server ke server, tanpa kuki/CSRF). BCL tidak menandatangani webhook,
+  // jadi: (1) URL mengandungi token rahsia, (2) status sentiasa disemak semula dengan
+  // API BCL dalam settlePayment(). Balas 200 segera, kerja berat selepas itu.
+  app.post('/api/billing/bcl/webhook/:token', (req, res) => {
+    const secret = cfg.bcl.webhookSecret;
+    const given = String(req.params.token || '');
+    const ok = secret && given.length === secret.length && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(secret));
+    if (!ok) return res.status(404).json({ error: 'Tidak dijumpai.' });
+    res.json({ ok: true });
+    const orderRef = String(req.body?.data?.record_id || req.body?.data?.main_data?.order_number || '');
+    if (orderRef) settlePayment(orderRef).catch((e) => console.error('Webhook BCL:', e.message));
+  });
 
   // ---- Sesi + perlindungan CSRF ----
   // Kuki SameSite=Lax + header tersuai: pelayar tidak membenarkan laman lain
@@ -520,70 +522,113 @@ export function createApp({ db, cfg, payments = toyyib }) {
     return expires;
   }
 
-  /** Sahkan dengan ToyyibPay dan aktifkan langganan. Idempoten. */
+  /** Sahkan status dengan API BCL dan aktifkan langganan. Idempoten. */
   async function settlePayment(orderRef) {
     const p = db.prepare('SELECT * FROM payments WHERE order_ref = ?').get(orderRef);
-    if (!p || p.status === 'paid' || !p.bill_code) return p;
-    const tx = await payments.findPaidTransaction(cfg.toyyibpay, p.bill_code);
+    if (!p || p.status === 'paid') return p;
+    const tx = await payments.getTransactionStatus(cfg.bcl, p.order_ref);
     if (!tx) return p;
-    const paidCents = Math.round(Number(tx.billpaymentAmount) * 100);
-    if (Number.isFinite(paidCents) && paidCents > 0 && paidCents < p.amount_cents) {
-      console.error(`Bayaran ${orderRef}: jumlah ${paidCents} kurang daripada ${p.amount_cents}`);
+    if (tx.status === 'failed') {
+      db.prepare("UPDATE payments SET status = 'failed' WHERE id = ? AND status = 'pending'").run(p.id);
+      return db.prepare('SELECT * FROM payments WHERE id = ?').get(p.id);
+    }
+    if (tx.status !== 'paid') return p;
+    // Jumlah dibayar mungkin lebih (caj pembayar), tetapi tidak boleh kurang.
+    if (tx.amountCents != null && tx.amountCents < p.amount_cents) {
+      console.error(`Bayaran ${orderRef}: jumlah ${tx.amountCents} kurang daripada ${p.amount_cents}`);
       return p;
     }
     const price = cfg.prices[p.package];
-    const result = db.transaction(() => {
-      // Kunci status supaya callback + return URL serentak tidak mengaktifkan dua kali.
+    return db.transaction(() => {
+      // Kunci status supaya webhook + halaman pulangan serentak tidak mengaktifkan dua kali.
+      // Bayaran "failed" yang kemudian berjaya (pembayar cuba semula) juga diterima.
       const upd = db.prepare("UPDATE payments SET status = 'paid', paid_at = datetime('now'), provider_ref = ? WHERE id = ? AND status != 'paid'")
-        .run(String(tx.billpaymentInvoiceNo || tx.refno || ''), p.id);
+        .run(JSON.stringify(tx.raw), p.id);
       if (upd.changes) activate(p.user_id, price.days);
       return db.prepare('SELECT * FROM payments WHERE id = ?').get(p.id);
     })();
-    return result;
+  }
+
+  /** Semak semua bayaran belum selesai milik guru (7 hari terakhir). */
+  async function settlePendingFor(userId) {
+    const rows = db.prepare(
+      "SELECT order_ref FROM payments WHERE user_id = ? AND status IN ('pending', 'failed') AND created_at >= datetime('now', '-7 days') ORDER BY id DESC LIMIT 5"
+    ).all(userId);
+    const results = [];
+    for (const r of rows) {
+      try {
+        results.push(await settlePayment(r.order_ref));
+      } catch (e) {
+        console.error('Semak BCL:', e.message);
+      }
+    }
+    return results.filter(Boolean);
   }
 
   app.get('/api/billing', auth, (req, res) => {
     const u = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
-    const history = db.prepare('SELECT order_ref, package, amount_cents, status, created_at, paid_at FROM payments WHERE user_id = ? ORDER BY id DESC LIMIT 50').all(u.id);
+    const history = db.prepare('SELECT order_ref, package, amount_cents, status, payment_url, created_at, paid_at FROM payments WHERE user_id = ? ORDER BY id DESC LIMIT 50').all(u.id);
     res.json({
       plan: effectivePlan(u), plan_expires_at: u.plan_expires_at,
-      prices: cfg.prices, enabled: cfg.toyyibpay.enabled, freeClassLimit: cfg.freeClassLimit, history,
+      prices: cfg.prices, enabled: cfg.bcl.enabled, freeClassLimit: cfg.freeClassLimit, history,
     });
   });
 
   app.post('/api/billing/checkout', auth, h(async (req, res) => {
-    if (!cfg.toyyibpay.enabled) throw new HttpError(503, 'Pembayaran belum dikonfigurasi. Hubungi admin.');
+    if (!cfg.bcl.enabled) throw new HttpError(503, 'Pembayaran belum dikonfigurasi. Hubungi admin.');
     const pkg = req.body.package;
     const price = cfg.prices[pkg];
     if (!price) throw bad('Pakej tidak sah.');
     const phone = String(req.body.phone || '').replace(/[\s-]/g, '');
     if (!/^(\+?6?01)\d{8,9}$/.test(phone)) throw bad('No. telefon tidak sah (cth 0123456789).');
-    const orderRef = `RC${Date.now().toString(36).toUpperCase()}${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    // Format order_number BCL: maks 64 aksara [A-Za-z0-9._-/], tidak bermula "LINK-".
+    const orderRef = `RC-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
     db.prepare('INSERT INTO payments (user_id, order_ref, package, amount_cents) VALUES (?, ?, ?, ?)').run(req.user.id, orderRef, pkg, price.cents);
-    const { billCode, paymentUrl } = await payments.createBill(cfg.toyyibpay, {
-      orderRef,
-      name: `${cfg.appName} ${price.label}`,
-      description: `Langganan ${price.label} ${cfg.appName} (${price.days} hari)`,
-      amountCents: price.cents,
-      payorName: req.user.name,
-      payorEmail: req.user.email,
-      payorPhone: phone,
-      returnUrl: `${cfg.baseUrl}/bayar/selesai?ref=${orderRef}`,
-      callbackUrl: `${cfg.baseUrl}/api/billing/toyyibpay/callback`,
-    });
-    db.prepare('UPDATE payments SET bill_code = ? WHERE order_ref = ?').run(billCode, orderRef);
-    res.json({ url: paymentUrl });
+    let link;
+    try {
+      link = await payments.createPaymentLink(cfg.bcl, {
+        orderRef,
+        amountCents: price.cents,
+        payorName: req.user.name,
+        payorEmail: req.user.email,
+        payorPhone: phone,
+        remarks: `${cfg.appName} ${price.label} (${price.days} hari)`,
+      });
+    } catch (e) {
+      db.prepare("UPDATE payments SET status = 'failed' WHERE order_ref = ?").run(orderRef);
+      console.error(e.message);
+      throw new HttpError(502, 'Gagal mencipta pautan bayaran. Cuba lagi sebentar.');
+    }
+    db.prepare('UPDATE payments SET payment_url = ? WHERE order_ref = ?').run(link.paymentUrl, orderRef);
+    res.json({ url: link.paymentUrl });
   }));
 
-  // Guru kembali dari ToyyibPay. Jangan percaya status dalam URL: semak semula.
+  // Butang "Semak status bayaran" (jika webhook lambat atau tidak ditetapkan).
+  app.post('/api/billing/refresh', auth, h(async (req, res) => {
+    if (!cfg.bcl.enabled) throw new HttpError(503, 'Pembayaran belum dikonfigurasi.');
+    const results = await settlePendingFor(req.user.id);
+    res.json({ paid: results.filter((p) => p.status === 'paid').length });
+  }));
+
+  // Halaman "thank-you" BCL (ditetapkan sekali dalam BCL: Platform Setup → Link Configuration).
+  // URL itu sama untuk semua bayaran, jadi kita semak semua bayaran belum selesai guru ini.
+  // Jangan percaya parameter URL: status disemak dengan API BCL.
   app.get('/bayar/selesai', h(async (req, res) => {
-    const ref = String(req.query.ref || req.query.order_id || '');
     let status = 'pending';
     try {
-      const p = await settlePayment(ref);
-      if (p) status = p.status === 'paid' ? 'paid' : String(req.query.status_id) === '3' ? 'failed' : 'pending';
+      const user = userFromToken(db, parseCookies(req.get('cookie'))[COOKIE]);
+      const ref = String(req.query.order_number || req.query.ref || '');
+      let results = [];
+      if (ref) {
+        const p = db.prepare('SELECT user_id FROM payments WHERE order_ref = ?').get(ref);
+        if (p) results = [await settlePayment(ref)];
+      } else if (user) {
+        results = await settlePendingFor(user.id);
+      }
+      if (results.some((p) => p?.status === 'paid')) status = 'paid';
+      else if (results.length && results.every((p) => p?.status === 'failed')) status = 'failed';
     } catch (e) {
-      console.error('Return ToyyibPay:', e.message);
+      console.error('Pulangan BCL:', e.message);
     }
     res.redirect(`/#/langganan?status=${status}`);
   }));

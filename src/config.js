@@ -24,14 +24,16 @@ export function loadConfig(overrides = {}) {
       monthly: { cents: Number(env.PRICE_MONTHLY_CENTS || 1190), days: 30, label: 'Pro Bulanan' },
       yearly: { cents: Number(env.PRICE_YEARLY_CENTS || 11900), days: 365, label: 'Pro Tahunan' },
     },
-    toyyibpay: {
-      // Sandbox: https://dev.toyyibpay.com   Produksi: https://toyyibpay.com
-      baseUrl: (env.TOYYIBPAY_BASE_URL || 'https://dev.toyyibpay.com').replace(/\/$/, ''),
-      secretKey: env.TOYYIBPAY_SECRET_KEY || '',
-      categoryCode: env.TOYYIBPAY_CATEGORY_CODE || '',
+    bcl: {
+      baseUrl: (env.BCL_API_BASE || 'https://api.bcl.my/v1').replace(/\/$/, ''),
+      apiToken: env.BCL_API_TOKEN || '', // bermula "bcl_", perlukan kebenaran API Read + API Write
+      portalKey: env.BCL_PORTAL_KEY || '', // 32 aksara, dari console.bayar.cash/portals
+      paymentChannel: env.BCL_PAYMENT_CHANNEL || '', // kosong = pembayar pilih sendiri (FPX, DuitNow, kad...)
+      webhookSecret: env.BCL_WEBHOOK_SECRET || '', // token rawak dalam URL webhook
     },
     ...overrides,
   };
-  cfg.toyyibpay.enabled = Boolean(cfg.toyyibpay.secretKey && cfg.toyyibpay.categoryCode);
+  cfg.bcl.userAgent = `${cfg.appName.replace(/[^\w.-]/g, '')}/0.1`;
+  cfg.bcl.enabled = Boolean(cfg.bcl.apiToken && cfg.bcl.portalKey);
   return cfg;
 }

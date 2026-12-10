@@ -60,7 +60,7 @@ export function landingView() {
           el('h3', {}, 'Pro'),
           el('p', { class: 'price' }, rm(p.yearly.cents), el('small', {}, ' /tahun')),
           el('p', { class: 'muted small' }, `atau ${rm(p.monthly.cents)} sebulan`),
-          el('ul', {}, el('li', {}, 'Kelas tanpa had'), el('li', {}, 'Cetakan tanpa nota kaki'), el('li', {}, 'Bayar melalui FPX, tiada pembaharuan automatik'))
+          el('ul', {}, el('li', {}, 'Kelas tanpa had'), el('li', {}, 'Cetakan tanpa nota kaki'), el('li', {}, 'Bayar dengan FPX, DuitNow atau e-dompet. Tiada pembaharuan automatik'))
         )
       )
     ),

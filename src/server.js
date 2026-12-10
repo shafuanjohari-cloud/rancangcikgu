@@ -11,5 +11,6 @@ setInterval(() => db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(ne
 
 app.listen(cfg.port, () => {
   console.log(`${cfg.appName} berjalan di ${cfg.baseUrl} (port ${cfg.port})`);
-  if (!cfg.toyyibpay.enabled) console.log('Nota: ToyyibPay belum dikonfigurasi; butang bayar akan dinyahaktifkan.');
+  if (!cfg.bcl.enabled) console.log('Nota: BCL belum dikonfigurasi (BCL_API_TOKEN, BCL_PORTAL_KEY); butang bayar dinyahaktifkan.');
+  else if (!cfg.bcl.webhookSecret) console.log('Nota: BCL_WEBHOOK_SECRET kosong; webhook dimatikan. Status disemak bila guru kembali atau tekan Semak status.');
 });
